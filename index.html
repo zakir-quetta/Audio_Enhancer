@@ -43,7 +43,7 @@ canvas#wave{width:100%;height:130px;background:var(--panel2);border-radius:10px;
 .grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
 @media(max-width:700px){.grid2{grid-template-columns:1fr}}
 .small{font-size:12px;color:var(--muted);line-height:1.6}
-input[type=file]{display:none}
+input[type=file]{position:absolute;left:-9999px;width:1px;height:1px;opacity:0}
 </style>
 </head>
 <body>
@@ -54,12 +54,12 @@ input[type=file]{display:none}
   </div>
 
   <div class="card">
-    <div class="drop" id="drop">
+    <label class="drop" id="drop" for="file">
       <div class="big">📂</div>
       <b>Drop your audio file here</b> or click to browse
       <p>WAV · MP3 · OGG · M4A/AAC · FLAC · WEBM/OPUS — any format your browser can decode</p>
-      <input type="file" id="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.webm,.aiff,.aif">
-    </div>
+    </label>
+    <input type="file" id="file">
     <div class="row" style="margin-top:12px">
       <select id="preset" class="shown">
         <option value="">— Choose a preset —</option>
@@ -97,7 +97,7 @@ input[type=file]{display:none}
   <div class="card">
     <div class="controls">
       <div class="ctl"><h3>🧹 Restoration</h3>
-        <div class="slider"><div class="lab"><span>Noise Reduction</span><b id="v_den">40%</b></div><input type="range" id="p_den" min="0" max="100" value="40"></div>
+        <div class="slider"><div class="lab"><span>RNNoise Denoise</span><b id="v_den">On</b></div><input type="range" id="p_den" min="0" max="1" value="1" step="1"></div>
         <div class="slider"><div class="lab"><span>Noise Gate</span><b id="v_gate">-45 dB</b></div><input type="range" id="p_gate" min="-80" max="0" value="-45"></div>
         <div class="slider"><div class="lab"><span>De-Hum (50/60 Hz + harmonics)</span><b id="v_hum">0%</b></div><input type="range" id="p_hum" min="0" max="100" value="0"></div>
         <div class="slider"><div class="lab"><span>De-Hiss (high-freq soften)</span><b id="v_hiss">0%</b></div><input type="range" id="p_hiss" min="0" max="100" value="0"></div>
@@ -129,17 +129,17 @@ input[type=file]{display:none}
   </div>
 
   <div class="card small">
-    <b>Pipeline:</b> hum/hiss filters → adaptive noise reduction → 7-band EQ → bass shelf → presence exciter → stereo widener → expander/noise-gate → compressor → output gain → lookahead-style limiter → true-peak-safe normalization. Export is rendered offline through the full graph, so the file you download matches what you heard. Notes: export is WAV (16/24-bit float) or MP3 (built-in encoder, 192 kbps). Real-time preview uses your exact slider settings.
+    <b>Pipeline:</b> RNNoise WASM denoise → hum/hiss filters → 7-band EQ → bass shelf → presence exciter → stereo widener → expander/noise-gate → compressor → output gain → lookahead-style limiter → true-peak-safe normalization. Export is rendered offline through the full graph. RNNoise requires 48 kHz; non-48 kHz files are resampled during offline render.
   </div>
 </div>
 
 <script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js"></script>
-<script>
-"use strict";
+<script type="module">
+import { RnnoiseWorkletNode, loadRnnoise } from 'https://esm.sh/@sapphi-red/web-noise-suppressor@0.4.1';
+
 const $=id=>document.getElementById(id);
 const status=(m,c='')=>{const s=$('status');s.textContent=m;s.className='status '+c;};
 
-// ---- EQ bands ----
 const FREQS=[60,150,400,1000,2500,6000,12000];
 const eqBox=$('eq');
 FREQS.forEach((f,i)=>{
@@ -150,25 +150,22 @@ FREQS.forEach((f,i)=>{
   eqBox.appendChild(d);
 });
 
-// ---- meters ----
 function makeMeter(el){const out=[];for(let i=0;i<28;i++){const b=document.createElement('i');b.style.height='4px';el.appendChild(b);out.push(b);}return out;}
 const mIn=makeMeter($('mIn')), mOut=makeMeter($('mOut'));
 function setMeter(cells,db){const n=Math.max(0,Math.min(cells.length,Math.round(((db+60)/60)*cells.length)));
   cells.forEach((b,i)=>{b.style.height=i<n?'100%':'4px';b.style.background=i>n-4?'var(--danger)':(i>n-10?'#f5b942':'#3a5a8c');});}
 
-// ---- state ----
 let audioBuffer=null,fileName='audio',bypassed=false;
-let ctxLive=null,live={src:null,junction:null,analyser:null,rawDest:null,procDest:null};
+let ctxLive=null,live={src:null,junction:null,analyser:null,rawDest:null,procDest:null,rawSrc:null};
 
 const params={};
 ['den','gate','hum','hiss','comp','thr','pres','lim','bass','wid','norm','gain'].forEach(k=>params[k]=parseFloat($('p_'+k).value));
 const eqGains=FREQS.map(()=>0);
 
-// ---- wiring ----
 function bind(k,fmt){const inp=$('p_'+k),lab=$('v_'+k);
   const f=()=>{params[k]=parseFloat(inp.value);lab.textContent=fmt(params[k]);updateLive();};
   inp.addEventListener('input',f);f();}
-bind('den',v=>v+'%');bind('gate',v=>v+' dB');bind('hum',v=>v+'%');bind('hiss',v=>v+'%');
+bind('den',v=>v?'On':'Off');bind('gate',v=>v+' dB');bind('hum',v=>v+'%');bind('hiss',v=>v+'%');
 bind('comp',v=>v+'%');bind('thr',v=>v+' dB');bind('pres',v=>v+'%');bind('lim',v=>v?'On':'Off');
 bind('bass',v=>v+'%');bind('wid',v=>v+'%');bind('norm',v=>v+' dBFS');bind('gain',v=>(v>0?'+':'')+v+' dB');
 FREQS.forEach((_,i)=>{const inp=$('p_eq'+i),lab=$('v_eq'+i);
@@ -176,11 +173,11 @@ FREQS.forEach((_,i)=>{const inp=$('p_eq'+i),lab=$('v_eq'+i);
   lab.textContent='0';});
 
 const PRESETS={
-  speech:{den:70,gate:-50,hum:60,hiss:35,comp:45,thr:-28,pres:55,lim:1,bass:5,wid:100,norm:-1,eq:[-2,0,2,3,4,2,0]},
-  music:{den:25,gate:-55,hum:0,hiss:10,comp:35,thr:-20,pres:30,lim:1,bass:20,wid:120,norm:-1,eq:[3,1,0,1,2,2,1]},
-  vinyl:{den:60,gate:-50,hum:85,hiss:70,comp:25,thr:-22,pres:15,lim:1,bass:10,wid:110,norm:-1,eq:[4,2,0,-1,0,3,5]},
-  phone:{den:85,gate:-45,hum:40,hiss:60,comp:50,thr:-30,pres:40,lim:1,bass:25,wid:130,norm:-1,eq:[6,4,1,0,-1,-4,-6]},
-  night:{den:20,gate:-60,hum:0,hiss:0,comp:30,thr:-18,pres:10,lim:1,bass:70,wid:115,norm:-1,eq:[8,4,0,-1,-2,-2,-1]},
+  speech:{den:1,gate:-50,hum:60,hiss:35,comp:45,thr:-28,pres:55,lim:1,bass:5,wid:100,norm:-1,eq:[-2,0,2,3,4,2,0]},
+  music:{den:0,gate:-55,hum:0,hiss:10,comp:35,thr:-20,pres:30,lim:1,bass:20,wid:120,norm:-1,eq:[3,1,0,1,2,2,1]},
+  vinyl:{den:1,gate:-50,hum:85,hiss:70,comp:25,thr:-22,pres:15,lim:1,bass:10,wid:110,norm:-1,eq:[4,2,0,-1,0,3,5]},
+  phone:{den:1,gate:-45,hum:40,hiss:60,comp:50,thr:-30,pres:40,lim:1,bass:25,wid:130,norm:-1,eq:[6,4,1,0,-1,-4,-6]},
+  night:{den:0,gate:-60,hum:0,hiss:0,comp:30,thr:-18,pres:10,lim:1,bass:70,wid:115,norm:-1,eq:[8,4,0,-1,-2,-2,-1]},
   flat:{den:0,gate:-80,hum:0,hiss:0,comp:0,thr:-24,pres:0,lim:1,bass:0,wid:100,norm:0,eq:[0,0,0,0,0,0,0]}
 };
 $('preset').addEventListener('change',e=>{
@@ -190,7 +187,6 @@ $('preset').addEventListener('change',e=>{
   p.eq.forEach((g,i)=>{$('p_eq'+i).value=g;$('p_eq'+i).dispatchEvent(new Event('input'));});
 });
 
-// ---- file loading ----
 $('drop').addEventListener('click',()=>$('file').click());
 ['dragover','dragenter'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.add('over');}));
 ['dragleave','drop'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.remove('over');}));
@@ -225,7 +221,6 @@ function analyzeInput(){
   $('outInfo').textContent=`Input: peak ${db(peak).toFixed(1)} dBFS · RMS ${db(rms).toFixed(1)} dBFS`;
 }
 
-// ---- waveform ----
 function drawWave(){
   const c=$('wave'),dpr=window.devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;
   c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
@@ -246,12 +241,24 @@ $('wave').addEventListener('click',e=>{
   const p=$('player');if(p.fastSeek)p.fastSeek(t);else p.currentTime=t;
 });
 
-// ---- graph builder (shared live/offline) ----
-function buildGraph(ctx,dest){
+async function loadRnnoiseNode(ctx){
+  const wasmBinary=await loadRnnoise({
+    url:'https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor@0.4.1/dist/rnnoise.wasm',
+    simdUrl:'https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor@0.4.1/dist/rnnoise_simd.wasm'
+  });
+  await ctx.audioWorklet.addModule(
+    'https://cdn.jsdelivr.net/npm/@sapphi-red/web-noise-suppressor@0.4.1/dist/rnnoiseWorklet.js'
+  );
+  return new RnnoiseWorkletNode(ctx,{wasmBinary,maxChannels:1});
+}
+
+function buildGraph(ctx,dest,rnnoiseNode){
   const src=ctx.createBufferSource();src.buffer=audioBuffer;
   const junction=ctx.createGain();src.connect(junction);
   let head=src;
   const conn=n=>{head.connect(n);head=n;};
+
+  if(rnnoiseNode){conn(rnnoiseNode);}
 
   if(params.hum>0){
     const amt=params.hum;
@@ -260,7 +267,7 @@ function buildGraph(ctx,dest){
       const n=ctx.createBiquadFilter();n.type='notch';n.frequency.value=f;n.Q.value=15;conn(n);});
   }
   if(params.hiss>0){const f=ctx.createBiquadFilter();f.type='highshelf';f.frequency.value=9000;f.gain.value=-params.hiss*0.4;conn(f);}
-  if(params.den>0){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.max(3500,21000-params.den*170);lp.Q.value=0.4;conn(lp);}
+
   FREQS.forEach((f,i)=>{const bi=ctx.createBiquadFilter();
     bi.type=(i===0)?'lowshelf':(i===FREQS.length-1)?'highshelf':'peaking';
     bi.frequency.value=f;bi.Q.value=1.1;bi.gain.value=eqGains[i];conn(bi);});
@@ -283,8 +290,8 @@ function buildGraph(ctx,dest){
     m.gain.value=0.5;sP.gain.value=sg;sM.gain.value=sg;
     head.connect(split);
     split.connect(m,0);split.connect(m,1);
-    split.connect(sP,0);split.connect(invA,1);invA.connect(sP);       // sP = L - R
-    split.connect(sM,1);split.connect(invB,0);invB.connect(sM);       // sM = R - L
+    split.connect(sP,0);split.connect(invA,1);invA.connect(sP);
+    split.connect(sM,1);split.connect(invB,0);invB.connect(sM);
     m.connect(merge,0,0);m.connect(merge,0,1);
     sP.connect(merge,0,0);sM.connect(merge,0,1);
     head=merge;
@@ -295,24 +302,27 @@ function buildGraph(ctx,dest){
 
   const g=ctx.createGain();g.gain.value=Math.pow(10,params.gain/20);conn(g);
   if(params.lim){const l=ctx.createDynamicsCompressor();l.threshold.value=-1.5;l.knee.value=0;l.ratio.value=20;l.attack.value=0.001;l.release.value=0.12;conn(l);}
-  head.connect(junction); // processed path rejoins
+  head.connect(junction);
   junction.connect(dest);
   return {src,junction};
 }
 
-// ---- live playback ----
 function setupLive(){
-  if(!ctxLive)ctxLive=new (window.AudioContext||window.webkitAudioContext)();
+  if(!ctxLive)ctxLive=new (window.AudioContext||window.webkitAudioContext)({sampleRate:48000});
   if(ctxLive.state==='suspended')ctxLive.resume();
   rebuildLive();
 }
-function rebuildLive(){
+async function rebuildLive(){
   if(!ctxLive||!audioBuffer)return;
   if(live.src){try{live.src.stop();}catch(e){}try{live.junction.disconnect();}catch(e){}try{live.rawDest.disconnect();}catch(e){}}
   live.procDest=ctxLive.createMediaStreamDestination();
   live.rawDest=ctxLive.createMediaStreamDestination();
   const p=$('player');
-  const g=buildGraph(ctxLive,live.procDest);
+  let rnnoiseNode=null;
+  if(params.den>0){
+    try{rnnoiseNode=await loadRnnoiseNode(ctxLive);}catch(e){console.warn('RNNoise load failed in live mode',e);}
+  }
+  const g=buildGraph(ctxLive,live.procDest,rnnoiseNode);
   live.src=g.src;live.junction=g.junction;
   live.analyser=ctxLive.createAnalyser();live.analyser.fftSize=512;
   live.junction.connect(live.analyser);
@@ -320,7 +330,7 @@ function rebuildLive(){
   g.src.start();
 }
 function applyAB(p){
-  if(bypassed){ // raw: connect source directly to rawDest via a tap from junction? we re-tap: raw = original buffer
+  if(bypassed){
     if(!live.rawSrc||live.rawSrc._buf!==audioBuffer){
       if(live.rawSrc){try{live.rawSrc.stop();}catch(e){}try{live.rawSrc.disconnect();}catch(e){}}
       live.rawSrc=ctxLive.createBufferSource();live.rawSrc.buffer=audioBuffer;live.rawSrc.loop=true;live.rawSrc._buf=audioBuffer;
@@ -344,11 +354,9 @@ $('playBtn').addEventListener('click',()=>{
   if(p.paused){p.play().catch(()=>{});$('playBtn').textContent='⏸ Pause';}
   else{p.pause();$('playBtn').textContent='▶ Play';}
 });
-// keep play button in sync if user uses audio element controls
 $('player').addEventListener('pause',()=>$('playBtn').textContent='▶ Play');
 $('player').addEventListener('play',()=>$('playBtn').textContent='⏸ Pause');
 
-// output meter
 (function loop(){
   requestAnimationFrame(loop);
   if(!live.analyser)return;
@@ -357,11 +365,17 @@ $('player').addEventListener('play',()=>$('playBtn').textContent='⏸ Pause');
   setMeter(mOut,20*Math.log10(Math.max(peak,1e-6)));
 })();
 
-// ---- offline render ----
 async function renderEnhanced(){
-  const sr=audioBuffer.sampleRate,ch=audioBuffer.numberOfChannels;
-  const octx=new OfflineAudioContext(ch,Math.ceil(audioBuffer.duration*sr),sr);
-  const g=buildGraph(octx,octx.destination);
+  const sr=48000;
+  const ch=audioBuffer.numberOfChannels;
+  const length=Math.ceil(audioBuffer.duration*sr);
+  const octx=new OfflineAudioContext(ch,length,sr);
+
+  let rnnoiseNode=null;
+  if(params.den>0){
+    rnnoiseNode=await loadRnnoiseNode(octx);
+  }
+  const g=buildGraph(octx,octx.destination,rnnoiseNode);
   g.src.start();
   return await octx.startRendering();
 }
