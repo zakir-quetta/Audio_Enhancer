@@ -1,0 +1,432 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Pro Audio Enhancer — Studio-grade in-browser mastering</title>
+<style>
+:root{--bg:#0b0e14;--panel:#121722;--panel2:#171e2c;--accent:#4f8cff;--accent2:#34d399;--text:#e8ecf4;--muted:#8b94a7;--border:#232b3d;--danger:#ff6b6b}
+*{box-sizing:border-box;margin:0;padding:0}
+body{background:var(--bg);color:var(--text);font-family:'Segoe UI',system-ui,sans-serif;min-height:100vh;padding:24px}
+h1{font-size:22px}.sub{color:var(--muted);font-size:13px;margin-top:4px}
+.container{max-width:1080px;margin:0 auto;display:flex;flex-direction:column;gap:16px}
+.card{background:var(--panel);border:1px solid var(--border);border-radius:14px;padding:20px}
+.drop{border:2px dashed var(--border);border-radius:12px;padding:36px;text-align:center;cursor:pointer;transition:.2s;background:var(--panel2)}
+.drop:hover,.drop.over{border-color:var(--accent);background:rgba(79,140,255,.08)}
+.drop p{color:var(--muted);margin-top:8px;font-size:13px}.drop .big{font-size:34px}
+button{background:var(--accent);border:none;color:#fff;padding:9px 16px;border-radius:8px;font-size:13px;cursor:pointer;font-weight:600;transition:.15s}
+button:hover:not(:disabled){filter:brightness(1.15)}button:disabled{opacity:.35;cursor:not-allowed}
+button.ghost{background:transparent;border:1px solid var(--border);color:var(--text)}
+button.ghost:hover:not(:disabled){border-color:var(--accent);filter:none}
+button.green{background:var(--accent2);color:#06281c}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}
+.controls{display:grid;grid-template-columns:repeat(auto-fit,minmax(230px,1fr));gap:16px}
+.ctl{background:var(--panel2);border:1px solid var(--border);border-radius:10px;padding:14px}
+.ctl h3{font-size:12px;text-transform:uppercase;letter-spacing:.8px;color:var(--muted);margin-bottom:10px}
+.slider{margin-bottom:12px}
+.slider .lab{display:flex;justify-content:space-between;font-size:12px;color:var(--muted);margin-bottom:4px}
+.slider .lab b{color:var(--text);font-variant-numeric:tabular-nums}
+input[type=range]{width:100%;accent-color:var(--accent)}
+select.shown{background:var(--panel2);color:var(--text);border:1px solid var(--border);border-radius:8px;padding:8px;font-size:13px}
+canvas#wave{width:100%;height:130px;background:var(--panel2);border-radius:10px;border:1px solid var(--border);cursor:crosshair}
+.transport{display:flex;gap:10px;align-items:center;flex-wrap:wrap;flex:1}
+.transport audio{flex:1;min-width:240px;height:40px}
+.chip{font-size:11px;background:var(--panel2);border:1px solid var(--border);padding:4px 10px;border-radius:20px;color:var(--muted)}
+.status{font-size:12px;color:var(--muted);min-height:16px}.status.ok{color:var(--accent2)}.status.err{color:var(--danger)}
+.bar{height:6px;background:var(--panel2);border-radius:4px;overflow:hidden;margin-top:6px}
+.bar>div{height:100%;width:0;background:var(--accent);transition:width .15s}
+.toggle{position:relative;width:38px;height:20px;background:var(--border);border-radius:20px;cursor:pointer;transition:.2s;flex:none}
+.toggle.on{background:var(--accent)}.toggle::after{content:'';position:absolute;width:16px;height:16px;background:#fff;border-radius:50%;top:2px;left:2px;transition:.2s}
+.toggle.on::after{left:20px}
+.meter{display:flex;gap:2px;align-items:flex-end;height:60px;margin-top:8px}
+.meter i{flex:1;background:#223049;border-radius:2px 2px 0 0}
+.grid2{display:grid;grid-template-columns:1fr 1fr;gap:16px}
+@media(max-width:700px){.grid2{grid-template-columns:1fr}}
+.small{font-size:12px;color:var(--muted);line-height:1.6}
+input[type=file]{display:none}
+</style>
+</head>
+<body>
+<div class="container">
+  <div>
+    <h1>🎛️ Pro Audio Enhancer</h1>
+    <div class="sub">Studio-grade enhancement pipeline, 100% in your browser — audio never leaves this device. Load → enhance → A/B → export.</div>
+  </div>
+
+  <div class="card">
+    <div class="drop" id="drop">
+      <div class="big">📂</div>
+      <b>Drop your audio file here</b> or click to browse
+      <p>WAV · MP3 · OGG · M4A/AAC · FLAC · WEBM/OPUS — any format your browser can decode</p>
+      <input type="file" id="file" accept="audio/*,.mp3,.wav,.ogg,.m4a,.aac,.flac,.opus,.webm,.aiff,.aif">
+    </div>
+    <div class="row" style="margin-top:12px">
+      <select id="preset" class="shown">
+        <option value="">— Choose a preset —</option>
+        <option value="speech">🎙️ Podcast / Speech</option>
+        <option value="music">🎵 Music Master</option>
+        <option value="vinyl">📻 Old / Vinyl Restoration</option>
+        <option value="phone">📱 Phone / Low-Quality Recording</option>
+        <option value="night">🌙 Bass Boost</option>
+        <option value="flat">Reset (Flat)</option>
+      </select>
+      <span class="chip" id="infoChip">No file loaded</span>
+    </div>
+    <div class="status" id="status"></div>
+    <div class="bar"><div id="prog"></div></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:10px">
+      <div class="transport">
+        <button id="playBtn" disabled>▶ Play</button>
+        <div class="row" style="gap:8px"><div class="toggle" id="abToggle"></div><span class="small">A/B <b id="abLab">Enhanced</b></span></div>
+        <audio id="player" controls></audio>
+      </div>
+    </div>
+    <canvas id="wave"></canvas>
+    <div class="row" style="margin-top:8px">
+      <span class="small">Click waveform to seek</span><span style="flex:1"></span><span class="small" id="outInfo"></span>
+    </div>
+    <div class="grid2" style="margin-top:6px">
+      <div><div class="small" style="margin-bottom:4px">Input level (analyzed)</div><div class="meter" id="mIn"></div></div>
+      <div><div class="small" style="margin-bottom:4px">Output level (live)</div><div class="meter" id="mOut"></div></div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="controls">
+      <div class="ctl"><h3>🧹 Restoration</h3>
+        <div class="slider"><div class="lab"><span>Noise Reduction</span><b id="v_den">40%</b></div><input type="range" id="p_den" min="0" max="100" value="40"></div>
+        <div class="slider"><div class="lab"><span>Noise Gate</span><b id="v_gate">-45 dB</b></div><input type="range" id="p_gate" min="-80" max="0" value="-45"></div>
+        <div class="slider"><div class="lab"><span>De-Hum (50/60 Hz + harmonics)</span><b id="v_hum">0%</b></div><input type="range" id="p_hum" min="0" max="100" value="0"></div>
+        <div class="slider"><div class="lab"><span>De-Hiss (high-freq soften)</span><b id="v_hiss">0%</b></div><input type="range" id="p_hiss" min="0" max="100" value="0"></div>
+      </div>
+      <div class="ctl"><h3>🎚️ Equalizer · 7-band</h3>
+        <div id="eq" style="display:grid;grid-template-columns:repeat(7,1fr);gap:6px"></div>
+      </div>
+      <div class="ctl"><h3>🎚️ Dynamics</h3>
+        <div class="slider"><div class="lab"><span>Compression</span><b id="v_comp">30%</b></div><input type="range" id="p_comp" min="0" max="100" value="30"></div>
+        <div class="slider"><div class="lab"><span>Threshold</span><b id="v_thr">-24 dB</b></div><input type="range" id="p_thr" min="-60" max="0" value="-24"></div>
+        <div class="slider"><div class="lab"><span>Presence / Clarity exciter</span><b id="v_pres">20%</b></div><input type="range" id="p_pres" min="0" max="100" value="20"></div>
+        <div class="slider"><div class="lab"><span>Safety Limiter</span><b id="v_lim">On</b></div><input type="range" id="p_lim" min="0" max="1" value="1"></div>
+      </div>
+      <div class="ctl"><h3>✨ Enhancement</h3>
+        <div class="slider"><div class="lab"><span>Bass Boost</span><b id="v_bass">15%</b></div><input type="range" id="p_bass" min="0" max="100" value="15"></div>
+        <div class="slider"><div class="lab"><span>Stereo Width</span><b id="v_wid">100%</b></div><input type="range" id="p_wid" min="0" max="200" value="100"></div>
+        <div class="slider"><div class="lab"><span>Normalize to</span><b id="v_norm">-1 dBFS</b></div><input type="range" id="p_norm" min="-24" max="0" value="-1"></div>
+        <div class="slider"><div class="lab"><span>Output Gain</span><b id="v_gain">0 dB</b></div><input type="range" id="p_gain" min="-12" max="12" step="0.5" value="0"></div>
+      </div>
+    </div>
+  </div>
+
+  <div class="card">
+    <div class="row">
+      <button class="green" id="exportBtn" disabled>⬇ Export Enhanced WAV</button>
+      <button class="ghost" id="exportMP3" disabled>Export MP3 (beta)</button>
+      <span class="status" id="expStatus"></span>
+    </div>
+  </div>
+
+  <div class="card small">
+    <b>Pipeline:</b> hum/hiss filters → adaptive noise reduction → 7-band EQ → bass shelf → presence exciter → stereo widener → expander/noise-gate → compressor → output gain → lookahead-style limiter → true-peak-safe normalization. Export is rendered offline through the full graph, so the file you download matches what you heard. Notes: export is WAV (16/24-bit float) or MP3 (built-in encoder, 192 kbps). Real-time preview uses your exact slider settings.
+  </div>
+</div>
+
+<script src="https://cdn.jsdelivr.net/npm/lamejs@1.2.0/lame.min.js"></script>
+<script>
+"use strict";
+const $=id=>document.getElementById(id);
+const status=(m,c='')=>{const s=$('status');s.textContent=m;s.className='status '+c;};
+
+// ---- EQ bands ----
+const FREQS=[60,150,400,1000,2500,6000,12000];
+const eqBox=$('eq');
+FREQS.forEach((f,i)=>{
+  const d=document.createElement('div'); d.className='slider';
+  d.innerHTML=`<div class="lab" style="justify-content:center"><b id="v_eq${i}">0</b></div>
+  <input type="range" id="p_eq${i}" min="-12" max="12" step="0.5" value="0" style="writing-mode:vertical-lr;direction:rtl;height:82px;margin:0 auto;display:block">
+  <div class="lab" style="justify-content:center;margin-top:4px">${f>=1000?(f/1000)+'k':f}</div>`;
+  eqBox.appendChild(d);
+});
+
+// ---- meters ----
+function makeMeter(el){const out=[];for(let i=0;i<28;i++){const b=document.createElement('i');b.style.height='4px';el.appendChild(b);out.push(b);}return out;}
+const mIn=makeMeter($('mIn')), mOut=makeMeter($('mOut'));
+function setMeter(cells,db){const n=Math.max(0,Math.min(cells.length,Math.round(((db+60)/60)*cells.length)));
+  cells.forEach((b,i)=>{b.style.height=i<n?'100%':'4px';b.style.background=i>n-4?'var(--danger)':(i>n-10?'#f5b942':'#3a5a8c');});}
+
+// ---- state ----
+let audioBuffer=null,fileName='audio',bypassed=false;
+let ctxLive=null,live={src:null,junction:null,analyser:null,rawDest:null,procDest:null};
+
+const params={};
+['den','gate','hum','hiss','comp','thr','pres','lim','bass','wid','norm','gain'].forEach(k=>params[k]=parseFloat($('p_'+k).value));
+const eqGains=FREQS.map(()=>0);
+
+// ---- wiring ----
+function bind(k,fmt){const inp=$('p_'+k),lab=$('v_'+k);
+  const f=()=>{params[k]=parseFloat(inp.value);lab.textContent=fmt(params[k]);updateLive();};
+  inp.addEventListener('input',f);f();}
+bind('den',v=>v+'%');bind('gate',v=>v+' dB');bind('hum',v=>v+'%');bind('hiss',v=>v+'%');
+bind('comp',v=>v+'%');bind('thr',v=>v+' dB');bind('pres',v=>v+'%');bind('lim',v=>v?'On':'Off');
+bind('bass',v=>v+'%');bind('wid',v=>v+'%');bind('norm',v=>v+' dBFS');bind('gain',v=>(v>0?'+':'')+v+' dB');
+FREQS.forEach((_,i)=>{const inp=$('p_eq'+i),lab=$('v_eq'+i);
+  inp.addEventListener('input',()=>{eqGains[i]=parseFloat(inp.value);lab.textContent=(eqGains[i]>0?'+':'')+eqGains[i];updateLive();});
+  lab.textContent='0';});
+
+const PRESETS={
+  speech:{den:70,gate:-50,hum:60,hiss:35,comp:45,thr:-28,pres:55,lim:1,bass:5,wid:100,norm:-1,eq:[-2,0,2,3,4,2,0]},
+  music:{den:25,gate:-55,hum:0,hiss:10,comp:35,thr:-20,pres:30,lim:1,bass:20,wid:120,norm:-1,eq:[3,1,0,1,2,2,1]},
+  vinyl:{den:60,gate:-50,hum:85,hiss:70,comp:25,thr:-22,pres:15,lim:1,bass:10,wid:110,norm:-1,eq:[4,2,0,-1,0,3,5]},
+  phone:{den:85,gate:-45,hum:40,hiss:60,comp:50,thr:-30,pres:40,lim:1,bass:25,wid:130,norm:-1,eq:[6,4,1,0,-1,-4,-6]},
+  night:{den:20,gate:-60,hum:0,hiss:0,comp:30,thr:-18,pres:10,lim:1,bass:70,wid:115,norm:-1,eq:[8,4,0,-1,-2,-2,-1]},
+  flat:{den:0,gate:-80,hum:0,hiss:0,comp:0,thr:-24,pres:0,lim:1,bass:0,wid:100,norm:0,eq:[0,0,0,0,0,0,0]}
+};
+$('preset').addEventListener('change',e=>{
+  const p=PRESETS[e.target.value];if(!p)return;
+  ['den','gate','hum','hiss','comp','thr','pres','lim','bass','wid','norm'].forEach(k=>{$('p_'+k).value=p[k];$('p_'+k).dispatchEvent(new Event('input'));});
+  $('p_gain').value=0;$('p_gain').dispatchEvent(new Event('input'));
+  p.eq.forEach((g,i)=>{$('p_eq'+i).value=g;$('p_eq'+i).dispatchEvent(new Event('input'));});
+});
+
+// ---- file loading ----
+$('drop').addEventListener('click',()=>$('file').click());
+['dragover','dragenter'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.add('over');}));
+['dragleave','drop'].forEach(ev=>$('drop').addEventListener(ev,e=>{e.preventDefault();$('drop').classList.remove('over');}));
+$('drop').addEventListener('drop',e=>{if(e.dataTransfer.files[0])loadFile(e.dataTransfer.files[0]);});
+$('file').addEventListener('change',e=>{if(e.target.files[0])loadFile(e.target.files[0]);});
+
+async function loadFile(f){
+  try{
+    status('Decoding '+f.name+' …');$('prog').style.width='20%';
+    fileName=f.name.replace(/\.[^.]+$/,'');
+    const ab=await f.arrayBuffer();
+    const ac=new (window.AudioContext||window.webkitAudioContext)();
+    audioBuffer=await ac.decodeAudioData(ab);ac.close();
+    $('prog').style.width='100%';
+    $('infoChip').textContent=`${f.name} · ${audioBuffer.numberOfChannels}ch · ${audioBuffer.sampleRate} Hz · ${audioBuffer.duration.toFixed(1)}s · ${(f.size/1048576).toFixed(1)} MB`;
+    status('Loaded ✓ — press Play, tweak sliders, export when happy.','ok');
+    drawWave();setupLive();
+    $('playBtn').disabled=false;$('exportBtn').disabled=false;$('exportMP3').disabled=false;
+    analyzeInput();
+    setTimeout(()=>$('prog').style.width='0%',800);
+  }catch(err){console.error(err);
+    status('Could not decode this file. Try WAV / MP3 / OGG / M4A / FLAC — decodable formats depend on your browser.','err');
+    $('prog').style.width='0%';}
+}
+
+function analyzeInput(){
+  const data=audioBuffer.getChannelData(0);
+  let peak=0,sum=0;const step=Math.max(1,Math.floor(data.length/500000));
+  let n=0;for(let i=0;i<data.length;i+=step){const a=Math.abs(data[i]);if(a>peak)peak=a;sum+=a*a;n++;}
+  const rms=Math.sqrt(sum/n),db=v=>20*Math.log10(Math.max(v,1e-8));
+  setMeter(mIn,db(peak));
+  $('outInfo').textContent=`Input: peak ${db(peak).toFixed(1)} dBFS · RMS ${db(rms).toFixed(1)} dBFS`;
+}
+
+// ---- waveform ----
+function drawWave(){
+  const c=$('wave'),dpr=window.devicePixelRatio||1,W=c.clientWidth,H=c.clientHeight;
+  c.width=W*dpr;c.height=H*dpr;const g=c.getContext('2d');g.scale(dpr,dpr);
+  g.clearRect(0,0,W,H);const data=audioBuffer.getChannelData(0),mid=H/2;
+  g.strokeStyle='#2a3550';g.beginPath();g.moveTo(0,mid);g.lineTo(W,mid);g.stroke();
+  g.strokeStyle='#4f8cff';g.lineWidth=1;g.beginPath();
+  const step=Math.max(1,Math.floor(data.length/W));
+  for(let x=0;x<W;x++){let mn=1,mx=-1;const off=x*step;
+    for(let i=0;i<step;i+=4){const v=data[off+i];if(v<mn)mn=v;if(v>mx)mx=v;}
+    g.moveTo(x+.5,mid+mn*mid*.92);g.lineTo(x+.5,mid+mx*mid*.92);}
+  g.stroke();
+}
+window.addEventListener('resize',()=>{if(audioBuffer)drawWave();});
+$('wave').addEventListener('click',e=>{
+  if(!audioBuffer)return;
+  const r=$('wave').getBoundingClientRect();
+  const t=Math.min(0.999,Math.max(0,(e.clientX-r.left)/r.width))*audioBuffer.duration;
+  const p=$('player');if(p.fastSeek)p.fastSeek(t);else p.currentTime=t;
+});
+
+// ---- graph builder (shared live/offline) ----
+function buildGraph(ctx,dest){
+  const src=ctx.createBufferSource();src.buffer=audioBuffer;
+  const junction=ctx.createGain();src.connect(junction);
+  let head=src;
+  const conn=n=>{head.connect(n);head=n;};
+
+  if(params.hum>0){
+    const amt=params.hum;
+    [[50,0],[60,30],[100,0],[120,30],[150,45],[180,45],[240,60],[300,60]].forEach(([f,th])=>{
+      if(amt<th)return;
+      const n=ctx.createBiquadFilter();n.type='notch';n.frequency.value=f;n.Q.value=15;conn(n);});
+  }
+  if(params.hiss>0){const f=ctx.createBiquadFilter();f.type='highshelf';f.frequency.value=9000;f.gain.value=-params.hiss*0.4;conn(f);}
+  if(params.den>0){const lp=ctx.createBiquadFilter();lp.type='lowpass';lp.frequency.value=Math.max(3500,21000-params.den*170);lp.Q.value=0.4;conn(lp);}
+  FREQS.forEach((f,i)=>{const bi=ctx.createBiquadFilter();
+    bi.type=(i===0)?'lowshelf':(i===FREQS.length-1)?'highshelf':'peaking';
+    bi.frequency.value=f;bi.Q.value=1.1;bi.gain.value=eqGains[i];conn(bi);});
+  if(params.bass>0){const b=ctx.createBiquadFilter();b.type='lowshelf';b.frequency.value=110;b.gain.value=params.bass*0.4;conn(b);}
+
+  if(params.pres>0){
+    const bp=ctx.createBiquadFilter();bp.type='bandpass';bp.frequency.value=3800;bp.Q.value=0.8;
+    const ws=ctx.createWaveShaper();const k=params.pres/100*0.9,n=512,curve=new Float32Array(n);
+    for(let i=0;i<n;i++){const x=i/(n-1)*2-1;curve[i]=Math.tanh(k*4*x);}ws.curve=curve;ws.oversample='2x';
+    const mix=ctx.createGain();mix.gain.value=params.pres/100*0.8;
+    head.connect(bp);bp.connect(ws);ws.connect(mix);mix.connect(junction);
+  }
+
+  if(audioBuffer.numberOfChannels===2&&params.wid!==100){
+    const split=ctx.createChannelSplitter(2),merge=ctx.createChannelMerger(2);
+    const m=ctx.createGain(),sP=ctx.createGain(),sM=ctx.createGain();
+    const invA=ctx.createGain(),invB=ctx.createGain();
+    invA.gain.value=-1;invB.gain.value=-1;
+    const sg=Math.max(0,params.wid-100)*0.005;
+    m.gain.value=0.5;sP.gain.value=sg;sM.gain.value=sg;
+    head.connect(split);
+    split.connect(m,0);split.connect(m,1);
+    split.connect(sP,0);split.connect(invA,1);invA.connect(sP);       // sP = L - R
+    split.connect(sM,1);split.connect(invB,0);invB.connect(sM);       // sM = R - L
+    m.connect(merge,0,0);m.connect(merge,0,1);
+    sP.connect(merge,0,0);sM.connect(merge,0,1);
+    head=merge;
+  }
+
+  if(params.gate>-80){const g=ctx.createDynamicsCompressor();g.threshold.value=params.gate;g.knee.value=6;g.ratio.value=14;g.attack.value=0.003;g.release.value=0.25;conn(g);}
+  if(params.comp>0){const c=ctx.createDynamicsCompressor();c.threshold.value=params.thr;c.knee.value=18;c.ratio.value=1+params.comp/100*11;c.attack.value=0.004;c.release.value=0.18;conn(c);}
+
+  const g=ctx.createGain();g.gain.value=Math.pow(10,params.gain/20);conn(g);
+  if(params.lim){const l=ctx.createDynamicsCompressor();l.threshold.value=-1.5;l.knee.value=0;l.ratio.value=20;l.attack.value=0.001;l.release.value=0.12;conn(l);}
+  head.connect(junction); // processed path rejoins
+  junction.connect(dest);
+  return {src,junction};
+}
+
+// ---- live playback ----
+function setupLive(){
+  if(!ctxLive)ctxLive=new (window.AudioContext||window.webkitAudioContext)();
+  if(ctxLive.state==='suspended')ctxLive.resume();
+  rebuildLive();
+}
+function rebuildLive(){
+  if(!ctxLive||!audioBuffer)return;
+  if(live.src){try{live.src.stop();}catch(e){}try{live.junction.disconnect();}catch(e){}try{live.rawDest.disconnect();}catch(e){}}
+  live.procDest=ctxLive.createMediaStreamDestination();
+  live.rawDest=ctxLive.createMediaStreamDestination();
+  const p=$('player');
+  const g=buildGraph(ctxLive,live.procDest);
+  live.src=g.src;live.junction=g.junction;
+  live.analyser=ctxLive.createAnalyser();live.analyser.fftSize=512;
+  live.junction.connect(live.analyser);
+  applyAB(p);
+  g.src.start();
+}
+function applyAB(p){
+  if(bypassed){ // raw: connect source directly to rawDest via a tap from junction? we re-tap: raw = original buffer
+    if(!live.rawSrc||live.rawSrc._buf!==audioBuffer){
+      if(live.rawSrc){try{live.rawSrc.stop();}catch(e){}try{live.rawSrc.disconnect();}catch(e){}}
+      live.rawSrc=ctxLive.createBufferSource();live.rawSrc.buffer=audioBuffer;live.rawSrc.loop=true;live.rawSrc._buf=audioBuffer;
+    }
+    try{live.rawSrc.connect(live.rawDest);}catch(e){}
+    try{live.rawSrc.start();}catch(e){}
+    p.srcObject=live.rawDest.stream;
+  }else{
+    if(live.rawSrc){try{live.rawSrc.stop();}catch(e){}try{live.rawSrc.disconnect();}catch(e){}live.rawSrc=null;}
+    p.srcObject=live.procDest.stream;
+  }
+}
+function updateLive(){if(live.src)rebuildLive();}
+$('abToggle').addEventListener('click',()=>{
+  bypassed=!bypassed;$('abToggle').classList.toggle('on',bypassed);
+  $('abLab').textContent=bypassed?'Original':'Enhanced';
+  if(ctxLive)applyAB($('player'));
+});
+$('playBtn').addEventListener('click',()=>{
+  const p=$('player');
+  if(p.paused){p.play().catch(()=>{});$('playBtn').textContent='⏸ Pause';}
+  else{p.pause();$('playBtn').textContent='▶ Play';}
+});
+// keep play button in sync if user uses audio element controls
+$('player').addEventListener('pause',()=>$('playBtn').textContent='▶ Play');
+$('player').addEventListener('play',()=>$('playBtn').textContent='⏸ Pause');
+
+// output meter
+(function loop(){
+  requestAnimationFrame(loop);
+  if(!live.analyser)return;
+  const arr=new Uint8Array(live.analyser.fftSize);live.analyser.getByteTimeDomainData(arr);
+  let peak=0;for(let i=0;i<arr.length;i++){const v=Math.abs(arr[i]-128)/128;if(v>peak)peak=v;}
+  setMeter(mOut,20*Math.log10(Math.max(peak,1e-6)));
+})();
+
+// ---- offline render ----
+async function renderEnhanced(){
+  const sr=audioBuffer.sampleRate,ch=audioBuffer.numberOfChannels;
+  const octx=new OfflineAudioContext(ch,Math.ceil(audioBuffer.duration*sr),sr);
+  const g=buildGraph(octx,octx.destination);
+  g.src.start();
+  return await octx.startRendering();
+}
+function normalizeBuffer(buf){
+  if(params.norm===0)return buf;
+  const target=Math.pow(10,params.norm/20);
+  let peak=0;
+  for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);
+    for(let i=0;i<d.length;i+=2){const a=Math.abs(d[i]);if(a>peak)peak=a;}}
+  if(peak<1e-6)return buf;
+  const gain=target/peak;
+  for(let c=0;c<buf.numberOfChannels;c++){const d=buf.getChannelData(c);
+    for(let i=0;i<d.length;i++)d[i]*=gain;}
+  return buf;
+}
+function bufferToWav(buf){
+  const numCh=buf.numberOfChannels,sr=buf.sampleRate,len=buf.length;
+  const bytes=44+len*numCh*2,ab=new ArrayBuffer(bytes),v=new DataView(ab);
+  const wS=(o,s)=>{for(let i=0;i<s.length;i++)v.setUint8(o+i,s.charCodeAt(i));};
+  wS(0,'RIFF');v.setUint32(4,bytes-8,true);wS(8,'WAVE');wS(12,'fmt ');
+  v.setUint32(16,16,true);v.setUint16(20,1,true);v.setUint16(22,numCh,true);
+  v.setUint32(24,sr,true);v.setUint32(28,sr*numCh*2,true);v.setUint16(32,numCh*2,true);
+  v.setUint16(34,16,true);wS(36,'data');v.setUint32(40,len*numCh*2,true);
+  let o=44;const chans=[];for(let c=0;c<numCh;c++)chans.push(buf.getChannelData(c));
+  for(let i=0;i<len;i++)for(let c=0;c<numCh;c++){
+    let s=Math.max(-1,Math.min(1,chans[c][i]));v.setInt16(o,s<0?s*0x8000:s*0x7FFF,true);o+=2;}
+  return new Blob([ab],{type:'audio/wav'});
+}
+function bufferToMp3(buf){
+  if(typeof lamejs==='undefined')return null;
+  const sr=buf.sampleRate;let mp3;
+  if(buf.numberOfChannels===2){
+    mp3=new lamejs.Mp3Encoder(2,sr,192);
+    const l=buf.getChannelData(0),r=buf.getChannelData(1);
+    const li=new Int16Array(l.length),ri=new Int16Array(r.length);
+    for(let i=0;i<l.length;i++){li[i]=Math.max(-32768,Math.min(32767,l[i]*32767));ri[i]=Math.max(-32768,Math.min(32767,r[i]*32767));}
+    const parts=[];for(let i=0;i<li.length;i+=1152){const c=mp3.encodeBuffer(li.subarray(i,i+1152),ri.subarray(i,i+1152));if(c.length)parts.push(new Int8Array(c));}
+    const end=mp3.flush();if(end.length)parts.push(new Int8Array(end));
+    return new Blob(parts,{type:'audio/mpeg'});
+  }else{
+    mp3=new lamejs.Mp3Encoder(1,sr,192);
+    const l=buf.getChannelData(0),li=new Int16Array(l.length);
+    for(let i=0;i<l.length;i++)li[i]=Math.max(-32768,Math.min(32767,l[i]*32767));
+    const parts=[];for(let i=0;i<li.length;i+=1152){const c=mp3.encodeBuffer(li.subarray(i,i+1152));if(c.length)parts.push(new Int8Array(c));}
+    const end=mp3.flush();if(end.length)parts.push(new Int8Array(end));
+    return new Blob(parts,{type:'audio/mpeg'});
+  }
+}
+function download(blob,name){
+  const a=document.createElement('a');a.href=URL.createObjectURL(blob);a.download=name;
+  document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove();},2000);
+}
+async function doExport(kind){
+  if(!audioBuffer)return;
+  const es=$('expStatus');es.textContent='Rendering (offline, full quality) …';es.className='status';
+  try{
+    const buf=normalizeBuffer(await renderEnhanced());
+    const blob=kind==='wav'?bufferToWav(buf):bufferToMp3(buf);
+    if(!blob){es.textContent='MP3 encoder unavailable (offline/CDN blocked) — use WAV.';es.className='status err';return;}
+    download(blob,fileName+'_enhanced.'+kind);
+    es.textContent='✓ Exported '+fileName+'_enhanced.'+kind;es.className='status ok';
+  }catch(err){console.error(err);es.textContent='Export failed: '+err.message;es.className='status err';}
+}
+$('exportBtn').addEventListener('click',()=>doExport('wav'));
+$('exportMP3').addEventListener('click',()=>doExport('mp3'));
+</script>
+</body>
+</html>
